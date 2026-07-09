@@ -27,7 +27,7 @@ anthropic==0.52.2
 # Observability
 opentelemetry-api==1.33.0
 opentelemetry-sdk==1.33.0
-opentelemetry-exporter-otlp-proto-grpc==1.33.0
+opentelemetry-exporter-otlp-proto-grpc==1.43.0
 opentelemetry-exporter-prometheus==0.54b0
 opentelemetry-instrumentation-fastapi==0.54b0
 
