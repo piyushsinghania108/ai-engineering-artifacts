@@ -4,7 +4,7 @@
 # Last Updated: 2026-07-09
 
 # Web Framework
-fastapi==0.115.12
+fastapi==0.139.0
 uvicorn[standard]==0.34.2
 pydantic==2.11.4
 
