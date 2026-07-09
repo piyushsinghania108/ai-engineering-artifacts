@@ -9,7 +9,7 @@ uvicorn[standard]==0.34.2
 pydantic==2.11.4
 
 # LLM Clients
-openai==1.86.0
+openai==2.44.0
 anthropic==0.52.2
 
 # Vector Store Clients
