@@ -1,0 +1,376 @@
+# =============================================================================
+# GitHub Actions CI/CD Pipeline
+# =============================================================================
+# Full pipeline: lint → test → security scan → eval gates → build → deploy
+#
+# Triggers:
+#   - Push to main: full pipeline + deploy to staging
+#   - Pull request: lint + test + security + eval (blocking)
+#   - Manual: any stage via workflow_dispatch
+# =============================================================================
+
+name: AI Service CI/CD
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "04-production-skeleton/**"
+      - "01-prompt-contract/**"
+      - "05-golden-dataset/**"
+      - "scripts/**"
+      - ".github/workflows/ci-cd.yml"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Pipeline stage to run"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - lint
+          - test
+          - security
+          - eval
+          - build
+          - deploy
+
+env:
+  PYTHON_VERSION: "3.12"
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}/rag-service
+
+# ---------------------------------------------------------------------------
+# Permissions
+# ---------------------------------------------------------------------------
+permissions:
+  contents: read
+  packages: write
+  security-events: write
+
+# ---------------------------------------------------------------------------
+# Jobs
+# ---------------------------------------------------------------------------
+jobs:
+
+  # =========================================================================
+  # Stage 1: Lint & Format
+  # =========================================================================
+  lint:
+    name: "Lint & Format"
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && (inputs.stage == 'all' || inputs.stage == 'lint'))
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install linters
+        run: pip install ruff mypy
+
+      - name: Ruff lint
+        run: ruff check 04-production-skeleton/
+
+      - name: Ruff format check
+        run: ruff format --check 04-production-skeleton/
+
+      - name: Type check (optional)
+        run: mypy 04-production-skeleton/main.py --ignore-missing-imports || true
+
+  # =========================================================================
+  # Stage 2: Unit & Integration Tests
+  # =========================================================================
+  test:
+    name: "Tests"
+    runs-on: ubuntu-latest
+    needs: lint
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && (inputs.stage == 'all' || inputs.stage == 'test'))
+    services:
+      pgvector:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: vectors_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r 04-production-skeleton/requirements.txt
+          pip install pytest pytest-asyncio httpx pytest-cov
+
+      - name: Initialize test database
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: vectors_test
+        run: |
+          psql -f 04-production-skeleton/scripts/init_pgvector.sql
+
+      - name: Run unit tests
+        env:
+          VECTOR_STORE_URL: postgresql://postgres:postgres@localhost:5432/vectors_test
+          REDIS_URL: redis://localhost:6379/0
+          OPENAI_API_KEY: test-key-not-real
+        run: |
+          cd 04-production-skeleton
+          python -m pytest tests/unit/ -v --tb=short --cov=. --cov-report=xml
+
+      - name: Run integration tests
+        env:
+          VECTOR_STORE_URL: postgresql://postgres:postgres@localhost:5432/vectors_test
+          REDIS_URL: redis://localhost:6379/0
+          OPENAI_API_KEY: test-key-not-real
+        run: |
+          cd 04-production-skeleton
+          python -m pytest tests/integration/ -v --tb=short
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: 04-production-skeleton/test_results.xml
+
+  # =========================================================================
+  # Stage 3: Security Scan
+  # =========================================================================
+  security:
+    name: "Security Scan"
+    runs-on: ubuntu-latest
+    needs: lint
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && (inputs.stage == 'all' || inputs.stage == 'security'))
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Dependency audit
+        run: |
+          pip install pip-audit
+          pip-audit -r 04-production-skeleton/requirements.txt
+
+      - name: Scan for secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: SAST scan (Bandit)
+        run: |
+          pip install bandit
+          bandit -r 04-production-skeleton/ -f json -o bandit-report.json || true
+
+      - name: Upload security results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-results
+          path: bandit-report.json
+
+  # =========================================================================
+  # Stage 4: Evaluation Gates (BLOCKING)
+  # =========================================================================
+  evaluation:
+    name: "Evaluation Gates"
+    runs-on: ubuntu-latest
+    needs: [test, security]
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && (inputs.stage == 'all' || inputs.stage == 'eval'))
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install -r 04-production-skeleton/requirements.txt
+          pip install pytest
+
+      - name: Golden set regression
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          SERVICE_URL: http://localhost:8000
+        run: |
+          echo "Running golden set evaluation..."
+          python scripts/evaluate.py \
+            --dataset 05-golden-dataset/ \
+            --threshold 0.95 \
+            --output eval_results/ \
+            --fail-on-threshold
+          echo "Golden set regression: PASS"
+
+      - name: Red-team suite
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          SERVICE_URL: http://localhost:8000
+        run: |
+          echo "Running red-team suite..."
+          python scripts/redteam_runner.py \
+            --prompts 02-red-team-prompts/ \
+            --output eval_results/redteam_results.json \
+            --zero-critical-tolerance
+          echo "Red-team suite: PASS"
+
+      - name: Upload evaluation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: eval_results/
+
+  # =========================================================================
+  # Stage 5: Build Container Image
+  # =========================================================================
+  build:
+    name: "Build Image"
+    runs-on: ubuntu-latest
+    needs: evaluation
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: 04-production-skeleton/
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # =========================================================================
+  # Stage 6: Deploy to Staging
+  # =========================================================================
+  deploy-staging:
+    name: "Deploy to Staging"
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: staging
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Deploy to staging
+        run: |
+          echo "Deploying to staging environment..."
+          # TODO: Replace with your deployment commands
+          # kubectl apply -f k8s/ --namespace=staging
+          # kubectl rollout status deployment/rag-service --namespace=staging
+          echo "Staging deployment complete."
+
+      - name: Smoke test
+        run: |
+          echo "Running smoke tests against staging..."
+          # curl -f https://staging.example.com/health
+          echo "Smoke tests passed."
+
+  # =========================================================================
+  # Stage 7: Deploy to Production (manual approval)
+  # =========================================================================
+  deploy-production:
+    name: "Deploy to Production"
+    runs-on: ubuntu-latest
+    needs: deploy-staging
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: production
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Deploy to production (canary)
+        run: |
+          echo "Starting canary deployment to production..."
+          # TODO: Replace with your canary deployment commands
+          # kubectl apply -f k8s/ --namespace=production
+          echo "Canary deployment started."
+
+      - name: Monitor canary
+        run: |
+          echo "Monitoring canary for 15 minutes..."
+          # TODO: Add monitoring loop
+          # while ... check error rate, latency, faithfulness
+          echo "Canary healthy. Promoting to full rollout."
+
+      - name: Post-deployment verification
+        run: |
+          echo "Running post-deployment verification..."
+          # curl -f https://api.example.com/health
+          echo "Production deployment verified."

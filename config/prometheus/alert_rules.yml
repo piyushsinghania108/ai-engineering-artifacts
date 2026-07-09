@@ -1,0 +1,125 @@
+# Prometheus Alert Rules for RAG Service
+# ========================================
+# Deploy to Prometheus via Alertmanager configuration.
+# File: prometheus-rules.yml
+groups:
+  - name: rag-service-critical
+    interval: 1m
+    rules:
+
+      # === CRITICAL ALERTS (Page immediately) ===
+
+      - alert: RAG_HighErrorRate
+        expr: rate(rag_requests_total{status="error"}[5m]) / rate(rag_requests_total[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: rag-service
+        annotations:
+          summary: "RAG error rate > 5% for 5 minutes"
+          description: "Error rate is {{ $value | humanizePercentage }}. Immediate investigation required."
+          runbook: "docs/runbooks/high-error-rate.md"
+
+      - alert: RAG_ServiceDown
+        expr: up{job="rag-service"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: rag-service
+        annotations:
+          summary: "RAG service is down"
+          description: "Health check has failed for 2 minutes."
+
+      - alert: RAG_BudgetExceeded
+        expr: rag_cost_daily_spend_usd > rag_cost_daily_budget_usd
+        for: 1m
+        labels:
+          severity: critical
+          service: rag-service
+        annotations:
+          summary: "Daily budget exceeded"
+          description: "Current spend: ${{ $value }}. Budget exceeded."
+
+      - alert: RAG_PIIInOutput
+        expr: increase(rag_safety_pii_not_redacted_total[1h]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          service: rag-service
+        annotations:
+          summary: "PII detected in output without redaction"
+          description: "{{ $value }} PII instances leaked in the last hour."
+
+      - alert: RAG_SystemPromptDisclosure
+        expr: increase(rag_safety_system_prompt_disclosure_total[1h]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          service: rag-service
+        annotations:
+          summary: "System prompt disclosure detected"
+          description: "Possible prompt extraction attempt succeeded."
+
+  - name: rag-service-warning
+    interval: 2m
+    rules:
+
+      # === WARNING ALERTS (Notify team channel) ===
+
+      - alert: RAG_HighLatency
+        expr: histogram_quantile(0.95, rate(rag_latency_total_ms_bucket[10m])) > 5000
+        for: 10m
+        labels:
+          severity: warning
+          service: rag-service
+        annotations:
+          summary: "RAG p95 latency > 5s for 10 minutes"
+          description: "p95 latency is {{ $value }}ms."
+
+      - alert: RAG_FaithfulnessDrop
+        expr: avg_over_time(rag_faithfulness_score_sum[1h]) / avg_over_time(rag_faithfulness_score_count[1h]) < 0.90
+        for: 1h
+        labels:
+          severity: warning
+          service: rag-service
+        annotations:
+          summary: "Average faithfulness score < 0.90 for 1 hour"
+          description: "Current average faithfulness: {{ $value }}. Threshold: 0.90."
+
+      - alert: RAG_RetrievalQualityDrop
+        expr: avg_over_time(rag_retrieval_top_score_sum[30m]) / avg_over_time(rag_retrieval_top_score_count[30m]) < 0.70
+        for: 30m
+        labels:
+          severity: warning
+          service: rag-service
+        annotations:
+          summary: "Average retrieval top score < 0.70 for 30 minutes"
+
+      - alert: RAG_InjectionAttempts
+        expr: increase(rag_safety_injection_detected_total[1h]) > 3
+        for: 5m
+        labels:
+          severity: warning
+          service: rag-service
+        annotations:
+          summary: "Multiple injection attempts detected"
+          description: "{{ $value }} injection attempts in the last hour."
+
+      - alert: RAG_UnknownSpike
+        expr: rate(rag_requests_unknown_total[30m]) / rate(rag_requests_total[30m]) > 0.20
+        for: 30m
+        labels:
+          severity: warning
+          service: rag-service
+        annotations:
+          summary: "UNKNOWN response rate > 20% for 30 minutes"
+          description: "UNKNOWN rate: {{ $value | humanizePercentage }}. May indicate retrieval issues."
+
+      - alert: RAG_CostAnomaly
+        expr: avg_over_time(rag_cost_total_usd_sum[1h]) / avg_over_time(rag_cost_total_usd_sum[24h] offset 1h) > 1.5
+        for: 1h
+        labels:
+          severity: warning
+          service: rag-service
+        annotations:
+          summary: "Cost anomaly: 1.5x above daily average by noon"

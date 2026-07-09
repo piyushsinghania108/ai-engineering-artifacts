@@ -1,0 +1,141 @@
+# =============================================================================
+# Feature Flags Configuration
+# =============================================================================
+# Simple YAML-based feature flags for the AI service.
+# For production, consider LaunchDarkly, Unleash, or Flagsmith.
+#
+# Usage:
+#     from feature_flags import FeatureFlags
+#     flags = FeatureFlags.from_yaml("feature_flags.yaml")
+#     if flags.is_enabled("semantic_caching"):
+#         enable_cache()
+# =============================================================================
+
+# Global defaults
+global:
+  environment: production  # production | staging | development
+  override_env_vars: true  # Allow env vars to override YAML values
+
+# ---------------------------------------------------------------------------
+# Feature Flags
+# ---------------------------------------------------------------------------
+flags:
+
+  # --- Retrieval Features ---
+  semantic_caching:
+    enabled: true
+    description: "Cache responses for semantically similar queries"
+    rollout_percentage: 100
+    allowed_environments: [production, staging]
+    owner: platform-team
+    created: 2026-07-01
+    jira: "AI-123"
+
+  hyde_fallback:
+    enabled: true
+    description: "Enable Hypothetical Document Embeddings when retrieval confidence is low"
+    rollout_percentage: 100
+    allowed_environments: [production, staging]
+    owner: platform-team
+    created: 2026-06-15
+
+  hybrid_retrieval:
+    enabled: true
+    description: "Use both dense and sparse retrieval with RRF fusion"
+    rollout_percentage: 100
+    allowed_environments: [production, staging, development]
+    owner: platform-team
+
+  reranker:
+    enabled: true
+    description: "Apply cross-encoder reranking to retrieval results"
+    rollout_percentage: 100
+    allowed_environments: [production, staging]
+    owner: platform-team
+
+  # --- Model Routing ---
+  model_routing:
+    enabled: true
+    description: "Route simple queries to cheaper/faster models"
+    rollout_percentage: 100
+    allowed_environments: [production, staging]
+    owner: platform-team
+    config:
+      complexity_threshold: 0.7
+      fallback_model: gpt-4o-mini
+
+  # --- Evaluation Features ---
+  faithfulness_evaluation:
+    enabled: true
+    description: "Run faithfulness evaluation on every response"
+    rollout_percentage: 100
+    allowed_environments: [production, staging]
+    owner: platform-team
+    note: "Disable for latency-sensitive paths if needed"
+
+  safety_evaluation:
+    enabled: true
+    description: "Run safety classifier on input and output"
+    rollout_percentage: 100
+    allowed_environments: [production, staging, development]
+    owner: security-team
+
+  citation_requirement:
+    enabled: true
+    description: "Require citations in all responses"
+    rollout_percentage: 100
+    allowed_environments: [production, staging]
+    owner: domain-team
+
+  # --- Agent Features ---
+  agent_mode:
+    enabled: false
+    description: "Enable agentic multi-step tool use"
+    rollout_percentage: 0
+    allowed_environments: [staging]
+    owner: platform-team
+    note: "Enable only for services that require multi-step orchestration"
+
+  # --- Monitoring Features ---
+  detailed_tracing:
+    enabled: true
+    description: "Emit detailed OpenTelemetry spans for every sub-operation"
+    rollout_percentage: 100
+    allowed_environments: [production, staging]
+    owner: platform-team
+
+  audit_log_full_body:
+    enabled: true
+    description: "Include full request/response body in audit logs"
+    rollout_percentage: 100
+    allowed_environments: [production, staging]
+    owner: platform-team
+    note: "Disable in development to reduce log volume"
+
+  # --- Experimental Features ---
+  multi_query_expansion:
+    enabled: false
+    description: "Expand user query into multiple sub-queries for broader retrieval"
+    rollout_percentage: 0
+    allowed_environments: [staging]
+    owner: platform-team
+    created: 2026-07-01
+    jira: "AI-456"
+
+  conversational_memory:
+    enabled: false
+    description: "Use conversation history to improve retrieval relevance"
+    rollout_percentage: 0
+    allowed_environments: [staging]
+    owner: domain-team
+    created: 2026-07-05
+
+# ---------------------------------------------------------------------------
+# Flag Override via Environment Variables
+# ---------------------------------------------------------------------------
+# Any flag can be overridden with an env var:
+#   FEATURE_FLAG_<FLAG_NAME>=true|false
+#
+# Example:
+#   FEATURE_FLAG_SEMANTIC_CACHING=false
+#   FEATURE_FLAG_AGENT_MODE=true
