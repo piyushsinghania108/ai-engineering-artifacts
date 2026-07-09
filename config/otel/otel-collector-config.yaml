@@ -1,0 +1,85 @@
+# OpenTelemetry Collector Configuration
+# =======================================
+# Receives traces and metrics from the RAG service, exports to backends.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+    timeout: 5s
+    send_batch_size: 1024
+
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  # Add service attributes
+  resource:
+    attributes:
+      - key: service.name
+        value: "rag-service"
+        action: upsert
+      - key: deployment.environment
+        value: "production"
+        action: upsert
+
+  # Filter sensitive data from spans
+  attributes:
+    actions:
+      - key: user.id
+        action: hash
+      - key: query.text
+        action: upsert
+        value: "[REDACTED]"
+
+exporters:
+  # Traces → Jaeger or your backend
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+
+  # Metrics → Prometheus
+  prometheus:
+    endpoint: "0.0.0.0:8889"
+    namespace: rag
+
+  # Logs → stdout for debugging
+  debug:
+    verbosity: basic
+
+  # File exporter for audit (optional)
+  file/traces:
+    path: /var/log/otel/traces.json
+    rotation:
+      max_megabytes: 100
+      max_days: 7
+      max_backups: 5
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  zpages:
+    endpoint: 0.0.0.0:55679
+
+service:
+  extensions: [health_check, zpages]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, attributes, batch]
+      exporters: [otlp/jaeger, file/traces]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [debug]

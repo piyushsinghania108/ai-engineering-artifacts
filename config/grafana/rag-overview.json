@@ -1,0 +1,156 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "RAG Service Operational Overview — Real-time request, latency, quality, and cost monitoring",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [],
+  "panels": [
+    {
+      "title": "Request Rate",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 0},
+      "targets": [{
+        "expr": "rate(rag_requests_total[5m])",
+        "legendFormat": "{{status}}"
+      }],
+      "fieldConfig": {
+        "defaults": {"unit": "reqps", "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "green"}, {"value": 100, "color": "yellow"}, {"value": 500, "color": "red"}]}}
+      }
+    },
+    {
+      "title": "Error Rate (%)",
+      "type": "gauge",
+      "gridPos": {"h": 8, "w": 4, "x": 8, "y": 0},
+      "targets": [{
+        "expr": "rate(rag_requests_total{status='error'}[5m]) / rate(rag_requests_total[5m]) * 100",
+        "legendFormat": "Error %"
+      }],
+      "fieldConfig": {
+        "defaults": {"unit": "percent", "min": 0, "max": 100, "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "green"}, {"value": 1, "color": "yellow"}, {"value": 5, "color": "red"}]}}
+      }
+    },
+    {
+      "title": "Latency Percentiles",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 12, "y": 0},
+      "targets": [
+        {"expr": "histogram_quantile(0.50, rate(rag_latency_total_ms_bucket[5m]))", "legendFormat": "p50"},
+        {"expr": "histogram_quantile(0.95, rate(rag_latency_total_ms_bucket[5m]))", "legendFormat": "p95"},
+        {"expr": "histogram_quantile(0.99, rate(rag_latency_total_ms_bucket[5m]))", "legendFormat": "p99"}
+      ],
+      "fieldConfig": {
+        "defaults": {"unit": "ms", "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "green"}, {"value": 3000, "color": "yellow"}, {"value": 5000, "color": "red"}]}}
+      }
+    },
+    {
+      "title": "Faithfulness Score (avg, 1hr)",
+      "type": "gauge",
+      "gridPos": {"h": 8, "w": 4, "x": 20, "y": 0},
+      "targets": [{
+        "expr": "avg(avg_over_time(rag_faithfulness_score_sum[1h]) / avg_over_time(rag_faithfulness_score_count[1h]))",
+        "legendFormat": "Faithfulness"
+      }],
+      "fieldConfig": {
+        "defaults": {"min": 0, "max": 1, "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "red"}, {"value": 0.85, "color": "yellow"}, {"value": 0.90, "color": "green"}]}}
+      }
+    },
+    {
+      "title": "Retrieval Latency",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 8},
+      "targets": [
+        {"expr": "histogram_quantile(0.50, rate(rag_latency_retrieval_ms_bucket[5m]))", "legendFormat": "p50"},
+        {"expr": "histogram_quantile(0.95, rate(rag_latency_retrieval_ms_bucket[5m]))", "legendFormat": "p95"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "ms"}}
+    },
+    {
+      "title": "Generation Latency",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 8},
+      "targets": [
+        {"expr": "histogram_quantile(0.50, rate(rag_latency_generation_ms_bucket[5m]))", "legendFormat": "p50"},
+        {"expr": "histogram_quantile(0.95, rate(rag_latency_generation_ms_bucket[5m]))", "legendFormat": "p95"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "ms"}}
+    },
+    {
+      "title": "Cost per Query (avg)",
+      "type": "stat",
+      "gridPos": {"h": 4, "w": 4, "x": 16, "y": 8},
+      "targets": [{
+        "expr": "avg(rag_cost_total_usd_sum / rag_cost_total_usd_count)",
+        "legendFormat": "Avg Cost"
+      }],
+      "fieldConfig": {
+        "defaults": {"unit": "currencyUSD", "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "green"}, {"value": 0.03, "color": "yellow"}, {"value": 0.05, "color": "red"}]}}
+      }
+    },
+    {
+      "title": "Cache Hit Rate",
+      "type": "stat",
+      "gridPos": {"h": 4, "w": 4, "x": 16, "y": 12},
+      "targets": [{
+        "expr": "rate(rag_requests_cache_hit_total[1h]) / rate(rag_requests_total[1h]) * 100",
+        "legendFormat": "Cache Hit %"
+      }],
+      "fieldConfig": {
+        "defaults": {"unit": "percent", "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "red"}, {"value": 20, "color": "yellow"}, {"value": 40, "color": "green"}]}}
+      }
+    },
+    {
+      "title": "UNKNOWN Response Rate",
+      "type": "stat",
+      "gridPos": {"h": 4, "w": 4, "x": 20, "y": 8},
+      "targets": [{
+        "expr": "rate(rag_requests_unknown_total[1h]) / rate(rag_requests_total[1h]) * 100",
+        "legendFormat": "UNKNOWN %"
+      }],
+      "fieldConfig": {
+        "defaults": {"unit": "percent", "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "green"}, {"value": 15, "color": "yellow"}, {"value": 25, "color": "red"}]}}
+      }
+    },
+    {
+      "title": "Safety Blocks",
+      "type": "stat",
+      "gridPos": {"h": 4, "w": 4, "x": 20, "y": 12},
+      "targets": [{
+        "expr": "increase(rag_requests_blocked_total[1h])",
+        "legendFormat": "Blocks (1hr)"
+      }],
+      "fieldConfig": {
+        "defaults": {"thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "green"}, {"value": 1, "color": "yellow"}, {"value": 10, "color": "red"}]}}
+      }
+    },
+    {
+      "title": "Chunks Retrieved per Request",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+      "targets": [{
+        "expr": "avg(rag_retrieval_chunks_bucket) by (le)",
+        "legendFormat": "chunks"
+      }]
+    },
+    {
+      "title": "Token Usage (Input vs Output)",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+      "targets": [
+        {"expr": "rate(rag_tokens_input_sum[5m])", "legendFormat": "Input tokens/s"},
+        {"expr": "rate(rag_tokens_output_sum[5m])", "legendFormat": "Output tokens/s"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "short"}}
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["ai", "rag", "production"],
+  "templating": {"list": []},
+  "time": {"from": "now-6h", "to": "now"},
+  "title": "RAG Service — Operational Overview",
+  "uid": "rag-ops-overview",
+  "version": 1
+}
