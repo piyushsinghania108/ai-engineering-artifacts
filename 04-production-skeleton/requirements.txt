@@ -32,7 +32,7 @@ opentelemetry-exporter-prometheus==0.54b0
 opentelemetry-instrumentation-fastapi==0.54b0
 
 # Redis (caching)
-redis==5.2.1
+redis==8.0.1
 
 # Data Processing
 tiktoken==0.9.0
