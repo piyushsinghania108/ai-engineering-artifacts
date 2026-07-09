@@ -6,7 +6,7 @@
 # Web Framework
 fastapi==0.115.12
 uvicorn[standard]==0.34.2
-pydantic==2.11.4
+pydantic==2.13.4
 
 # LLM Clients
 openai==1.86.0
